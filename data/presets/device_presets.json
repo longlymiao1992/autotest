@@ -1,0 +1,5 @@
+{
+  "SN": [],
+  "pose_drift_threshold_cm": 1.0,
+  "pose_drift_threshold_deg": 1.0
+}
