@@ -357,9 +357,24 @@ def press_power_key(
 ) -> None:
     """
     Press power key on target device (keyevent 26).
+    This toggles screen state and may be remapped on some devices.
+    Prefer `press_sleep_key()` / `ensure_screen_on()` for explicit off/on.
     """
     target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
     shell("input keyevent 26", serial=target, adb_path=adb_path)
+
+
+def press_sleep_key(
+    *,
+    serial: str | None = None,
+    device_sn: str | None = None,
+    adb_path: str | None = None,
+) -> None:
+    """
+    Put target device screen to sleep via KEYCODE_SLEEP (223).
+    """
+    target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    shell("input keyevent 223", serial=target, adb_path=adb_path)
 
 
 def get_screen_on_state(
@@ -386,4 +401,40 @@ def get_screen_on_state(
         if "mScreenOn=false" in text:
             return False
     raise RuntimeError("failed to parse mScreenOn from `dumpsys deviceidle` output")
+
+
+def ensure_screen_on(
+    *,
+    serial: str | None = None,
+    device_sn: str | None = None,
+    adb_path: str | None = None,
+) -> None:
+    """
+    若当前为灭屏则发送 KEYCODE_WAKEUP (224) 点亮一次；已亮屏则不操作。
+    使用 224 而非电源键 (26)，避免在亮屏时误触关屏。
+    若无法从 dumpsys 解析亮灭屏状态，仍会尝试一次唤醒。
+    """
+    target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    try:
+        if get_screen_on_state(serial=target, adb_path=adb_path):
+            return
+    except RuntimeError:
+        pass
+    shell("input keyevent 224", serial=target, adb_path=adb_path)
+
+
+def set_screen_off_timeout_ms(
+    ms: int,
+    *,
+    serial: str | None = None,
+    device_sn: str | None = None,
+    adb_path: str | None = None,
+) -> None:
+    """
+    设置系统自动灭屏时间（毫秒），等价于 `settings put system screen_off_timeout`。
+    """
+    if ms <= 0:
+        raise ValueError("ms must be positive")
+    target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    shell(f"settings put system screen_off_timeout {int(ms)}", serial=target, adb_path=adb_path)
 

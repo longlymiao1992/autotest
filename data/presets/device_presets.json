@@ -1,5 +1,18 @@
 {
   "SN": [],
   "pose_drift_threshold_cm": 1.0,
-  "pose_drift_threshold_deg": 1.0
+  "pose_drift_threshold_deg": 1.0,
+  "programmer_path": "C:\\workspace\\version\\D3\\D3_4.4.0.169",
+  "smoke_expected_build_id": "D3_4.4.0.169",
+  "smoke_email": {
+    "smtp_host": "smtp.exmail.qq.com",
+    "smtp_port": 465,
+    "smtp_ssl": true,
+    "smtp_user": "scm@yvr.cn",
+    "smtp_password": "7cO!$Xg$XiZhwr",
+    "from": "scm@yvr.cn",
+    "receivers": [
+      "miaowei@yvr.cn"
+    ]
+  }
 }

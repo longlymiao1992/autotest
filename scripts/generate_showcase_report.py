@@ -13,6 +13,7 @@ RESULTS_DIR = ROOT / "results"
 TEST_RESULT_FILE = RESULTS_DIR / "test_result.xlsx"
 PERF_RESULT_FILE = RESULTS_DIR / "performance_result.xlsx"
 STRESS_RESULT_FILE = RESULTS_DIR / "stress_result.xlsx"
+SMOKE_PERF_HISTORY_FILE = RESULTS_DIR / "smoke_perf_history.json"
 OUTPUT_FILE = RESULTS_DIR / "showcase_report.html"
 AUTO_REFRESH_SECONDS = max(5, int(os.environ.get("SHOWCASE_REPORT_REFRESH_SECONDS", "15")))
 
@@ -90,6 +91,9 @@ def read_perf_results() -> list[dict]:
         for r in ws.iter_rows(min_row=10, values_only=True):
             if not any(r):
                 continue
+            # 仅解析标准 PerfStats 明细行：至少 6 列
+            if len(r) < 6:
+                continue
             samples.append(
                 {
                     "idx": r[0],
@@ -104,10 +108,29 @@ def read_perf_results() -> list[dict]:
     return runs
 
 
+def read_smoke_perf_history() -> list[dict]:
+    if not SMOKE_PERF_HISTORY_FILE.exists():
+        return []
+    try:
+        import json
+
+        data = json.loads(SMOKE_PERF_HISTORY_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    rows: list[dict] = []
+    for x in data:
+        if not isinstance(x, dict):
+            continue
+        rows.append(x)
+    return rows
+
+
 def svg_line(values: list[float], width: int = 380, height: int = 120, color: str = "#4f7cff") -> str:
     if not values:
         return '<svg viewBox="0 0 380 120" class="chart"><text x="10" y="24">No data</text></svg>'
-    vmin, vmax = min(values), max(values)
+    vmin, vmax = 0.0, max(values)
     if vmax == vmin:
         vmax = vmin + 1.0
     points = []
@@ -130,6 +153,7 @@ def render_report() -> str:
     test_rows = read_test_results()
     stress_runs = read_stress_results()
     perf_runs = read_perf_results()
+    smoke_perf_history = read_smoke_perf_history()
 
     # Only display latest run for functional test_result
     run_ids = [r["run_id"] for r in test_rows if r.get("run_id")]
@@ -188,10 +212,12 @@ def render_report() -> str:
                 f"<td>{esc(d['message'])}</td>"
                 "</tr>"
             )
+        total_attempts = len(run["details"])
+        pass_count = sum(1 for d in run["details"] if str(d["status"]).upper() == "PASS")
         stress_blocks.append(
             "<div class='panel'>"
-            f"<h3>压力测试运行：{esc(run['sheet'])}</h3>"
-            f"<p class='muted'>运行时间：{esc(run['run_time'])}</p>"
+            f"<h3>压力测试（本次运行）</h3>"
+            f"<p class='muted'>运行时间：{esc(run['run_time'])} | 总次数：{total_attempts} | 通过：{pass_count}</p>"
             "<table><thead><tr><th>次数</th><th>结果</th><th>PID</th><th>说明</th></tr></thead>"
             f"<tbody>{''.join(details_html) if details_html else '<tr><td colspan=4>无数据</td></tr>'}</tbody></table>"
             "</div>"
@@ -205,8 +231,20 @@ def render_report() -> str:
         cpu_values = [float(s["cpu_percent"]) for s in samples if s["cpu_percent"] is not None]
         gpu_values = [float(s["gpu_percent"]) for s in samples if s["gpu_percent"] is not None]
 
+        # 次数统计
+        sample_count = len(samples)
+        count_fps = len(fps_values)
+        count_mem = len(mem_values)
+        count_cpu = len(cpu_values)
+        count_gpu = len(gpu_values)
+
         summary_rows = []
-        for metric, key in [("FPS", "FPS"), ("FreeMem(MB)", "FreeMem(MB)"), ("CPU(%)", "CPU(%)"), ("GPU(%)", "GPU(%)")]:
+        for metric, key, cnt in [
+            ("FPS", "FPS", count_fps),
+            ("FreeMem(MB)", "FreeMem(MB)", count_mem),
+            ("CPU(%)", "CPU(%)", count_cpu),
+            ("GPU(%)", "GPU(%)", count_gpu),
+        ]:
             s = run["summary"].get(key, {})
             summary_rows.append(
                 "<tr>"
@@ -214,20 +252,40 @@ def render_report() -> str:
                 f"<td>{esc(s.get('min'))}</td>"
                 f"<td>{esc(s.get('avg'))}</td>"
                 f"<td>{esc(s.get('max'))}</td>"
+                f"<td>{cnt}</td>"
                 "</tr>"
             )
 
         perf_blocks.append(
             "<div class='panel'>"
-            f"<h3>性能测试运行：{esc(run['sheet'])}</h3>"
-            f"<p class='muted'>运行时间：{esc(run['run_time'])}，采样点：{len(samples)}</p>"
-            "<table><thead><tr><th>指标</th><th>最小值</th><th>平均值</th><th>最大值</th></tr></thead>"
+            f"<h3>性能测试（本次运行）</h3>"
+            f"<p class='muted'>运行时间：{esc(run['run_time'])} | 采样总次数：{sample_count} | 有效数据点：FPS({count_fps}) FreeMem({count_mem}) CPU({count_cpu}) GPU({count_gpu})</p>"
+            "<table><thead><tr><th>指标</th><th>最小值</th><th>平均值</th><th>最大值</th><th>有效次数</th></tr></thead>"
             f"<tbody>{''.join(summary_rows)}</tbody></table>"
             "<div class='charts'>"
             f"<div><h4>FPS 趋势</h4>{svg_line(fps_values, color='#60a5fa')}</div>"
             f"<div><h4>FreeMem 趋势</h4>{svg_line(mem_values, color='#34d399')}</div>"
             f"<div><h4>CPU 趋势</h4>{svg_line(cpu_values, color='#fbbf24')}</div>"
             f"<div><h4>GPU 趋势</h4>{svg_line(gpu_values, color='#f472b6')}</div>"
+            "</div>"
+            "</div>"
+        )
+
+    smoke_perf_block = ""
+    if smoke_perf_history:
+        fps_hist = [float(x.get("fps_avg", 0) or 0) for x in smoke_perf_history]
+        cpu_hist = [float(x.get("cpu_avg", 0) or 0) for x in smoke_perf_history]
+        gpu_hist = [float(x.get("gpu_avg", 0) or 0) for x in smoke_perf_history]
+        mem_hist = [float(x.get("free_mem_avg_mb", 0) or 0) for x in smoke_perf_history]
+        smoke_perf_block = (
+            "<div class='panel'>"
+            "<h3>冒烟性能历史趋势</h3>"
+            f"<p class='muted'>历史记录条数：{len(smoke_perf_history)}（来源：smoke_perf_history.json）</p>"
+            "<div class='charts'>"
+            f"<div><h4>FPS 平均值趋势</h4>{svg_line(fps_hist, color='#60a5fa')}</div>"
+            f"<div><h4>CPU 平均值趋势</h4>{svg_line(cpu_hist, color='#fbbf24')}</div>"
+            f"<div><h4>GPU 平均值趋势</h4>{svg_line(gpu_hist, color='#f472b6')}</div>"
+            f"<div><h4>FreeMem 平均值趋势</h4>{svg_line(mem_hist, color='#34d399')}</div>"
             "</div>"
             "</div>"
         )
@@ -287,7 +345,7 @@ def render_report() -> str:
   <div class="container">
     <div class="hero">
       <h1>自动化测试展示报告</h1>
-      <p class="muted">生成时间：{esc(generated_at)} | 本次运行ID：{esc(latest_run_id or 'N/A')} | 数据来源：test_result.xlsx / performance_result.xlsx / stress_result.xlsx | 页面自动刷新：{AUTO_REFRESH_SECONDS}s</p>
+      <p class="muted">生成时间：{esc(generated_at)} | 本次运行ID：{esc(latest_run_id or 'N/A')} | 仅显示本次运行结果 | 页面自动刷新：{AUTO_REFRESH_SECONDS}s</p>
       <div class="cards">
         <div class="card"><div class="k">功能用例总记录</div><div class="v">{total}</div></div>
         <div class="card"><div class="k">通过率</div><div class="v">{pass_rate:.1f}%</div></div>
@@ -297,7 +355,7 @@ def render_report() -> str:
     </div>
 
     <div class="section">
-      <h2>功能测试结果（test_result）</h2>
+      <h2>功能测试结果（本次运行）</h2>
       <div class="panel">
         <table>
           <thead><tr><th>用例Sheet</th><th>日期</th><th>次数</th><th>结果</th><th>测试信息</th></tr></thead>
@@ -309,12 +367,13 @@ def render_report() -> str:
     </div>
 
     <div class="section">
-      <h2>性能测试结果（performance_result）</h2>
+      <h2>性能测试结果（本次运行）</h2>
       {''.join(perf_blocks) if perf_blocks else '<div class="panel">暂无性能数据</div>'}
+      {smoke_perf_block}
     </div>
 
     <div class="section">
-      <h2>压力测试结果（stress_result）</h2>
+      <h2>压力测试结果（本次运行）</h2>
       {''.join(stress_blocks) if stress_blocks else '<div class="panel">暂无压力测试数据</div>'}
     </div>
   </div>

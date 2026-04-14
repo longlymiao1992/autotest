@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -44,11 +45,28 @@ def collect_pose_samples_from_logcat(
 ) -> list[PoseSample]:
     """
     Collect pose samples from logcat by filtering `hmd pose` lines.
+
+    在 YVR 设备上需先执行 ``dumpsys android.yvr.trackingservice -l <N>`` 后才会输出
+    可解析的 pose 日志；默认在清 logcat 与采样前执行一次。
+    设置环境变量 ``SKIP_HMD_POSE_TRACKINGSERVICE_PRIME=1`` 可跳过；
+    ``HMD_POSE_TRACKINGSERVICE_DUMPSYS_LINES`` 可覆盖行数（默认 8200）。
     """
     if sample_seconds <= 0:
         raise ValueError("sample_seconds must be > 0")
 
     target = adb.resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    skip_prime = os.environ.get("SKIP_HMD_POSE_TRACKINGSERVICE_PRIME", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    if not skip_prime:
+        n_lines = (os.environ.get("HMD_POSE_TRACKINGSERVICE_DUMPSYS_LINES") or "8200").strip()
+        adb.shell(
+            f"dumpsys android.yvr.trackingservice -l {n_lines}",
+            serial=target,
+            adb_path=adb_path,
+        )
     if clear_before_sample:
         adb.shell("logcat -c", serial=target, adb_path=adb_path)
 

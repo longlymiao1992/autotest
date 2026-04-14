@@ -3,7 +3,6 @@ import time
 
 import pytest
 
-from autotestlib.android import adb as adb_utils
 from autotestlib.android.adb import (
     AdbNotFoundError,
     NoAndroidDeviceError,
@@ -51,7 +50,6 @@ def test_hmd_pose_error_between_two_reboots(case_log):
         reboot_device(serial=serial)
         wait_for_boot_completed(serial=serial, timeout_seconds=boot_timeout_seconds)
         time.sleep(wait_after_reboot_seconds)
-        adb_utils.shell("dumpsys android.yvr.trackingservice -l 8200", serial=serial)
         pose1_samples = collect_pose_samples_from_logcat(
             sample_seconds=pose_sample_seconds,
             clear_before_sample=True,
@@ -65,7 +63,6 @@ def test_hmd_pose_error_between_two_reboots(case_log):
         reboot_device(serial=serial)
         wait_for_boot_completed(serial=serial, timeout_seconds=boot_timeout_seconds)
         time.sleep(wait_after_reboot_seconds)
-        adb_utils.shell("dumpsys android.yvr.trackingservice -l 8200", serial=serial)
         pose2_samples = collect_pose_samples_from_logcat(
             sample_seconds=pose_sample_seconds,
             clear_before_sample=True,

@@ -1,14 +1,63 @@
+import os
 import pytest
 from pathlib import Path
 import subprocess
 import sys
 from datetime import datetime
 
+from autotestlib.android.adb import (
+    AdbNotFoundError,
+    NoAndroidDeviceError,
+    ensure_screen_on,
+    set_screen_off_timeout_ms,
+)
 from autotestlib.results_logger import ResultStatus, append_case_result
 
+_DEFAULT_SCREEN_OFF_MS = 30 * 60 * 1000
+_RESTORE_SCREEN_OFF_MS = 10 * 1000
 
 _CASE_LOG_KEY = pytest.StashKey[list[str]]()
 _RUN_ID = datetime.now().strftime("%Y%m%d_%H%M%S")
+_screen_timeout_applied = False
+
+
+def pytest_sessionstart(session):
+    """
+    测试会话开始时：将设备自动灭屏时间设为 30 分钟（可通过环境变量覆盖或关闭）。
+    - AUTOTEST_SCREEN_OFF_TIMEOUT_MS：毫秒值，默认 1800000；设为 0 则跳过设置（开始/结束均不改灭屏时间）。
+    """
+    global _screen_timeout_applied
+    _screen_timeout_applied = False
+    raw = (os.environ.get("AUTOTEST_SCREEN_OFF_TIMEOUT_MS") or "").strip()
+    if raw == "0":
+        return
+    try:
+        ms = int(raw) if raw else _DEFAULT_SCREEN_OFF_MS
+    except ValueError:
+        print(f"WARN: invalid AUTOTEST_SCREEN_OFF_TIMEOUT_MS={raw!r}, skip screen timeout")
+        return
+    if ms <= 0:
+        return
+    try:
+        set_screen_off_timeout_ms(ms)
+        _screen_timeout_applied = True
+        print(f"INFO: screen_off_timeout set to {ms} ms ({ms // 60000} min)")
+    except (AdbNotFoundError, NoAndroidDeviceError):
+        pass
+    except Exception as e:
+        print(f"WARN: set_screen_off_timeout_ms failed: {e}")
+
+
+def pytest_runtest_setup(item):
+    """每个用例执行前：有已连接设备时确保亮屏（灭屏则唤醒一次）。"""
+    if "testcase" not in item.nodeid:
+        return
+    try:
+        ensure_screen_on()
+    except (AdbNotFoundError, NoAndroidDeviceError):
+        pass
+    except Exception as e:
+        print(f"WARN: ensure_screen_on failed: {e}")
 
 
 @pytest.fixture
@@ -86,6 +135,10 @@ def pytest_runtest_makereport(item, call):
     if item.get_closest_marker("performance") or item.get_closest_marker("stress"):
         return
 
+    # 冒烟套件写入 smoke_result.xlsx，不写入 test_result.xlsx
+    if item.get_closest_marker("smoke"):
+        return
+
     case_name = item.name  # 测试用例名称（函数名；参数化时包含 [...]）
     try:
         append_case_result(case_name, status, message, run_id=_RUN_ID)
@@ -96,14 +149,34 @@ def pytest_runtest_makereport(item, call):
 
 def pytest_sessionfinish(session, exitstatus):
     """
-    每次 pytest 结束后自动生成展示报告（showcase_report.html）。
+    若会话开始时曾写入灭屏时间，结束时改回 10 秒；
+    刷新综合报告（showcase_report.html）与冒烟专报（smoke_report.html）。
     """
+    global _screen_timeout_applied
+    if _screen_timeout_applied:
+        try:
+            set_screen_off_timeout_ms(_RESTORE_SCREEN_OFF_MS)
+            print(f"INFO: screen_off_timeout restored to {_RESTORE_SCREEN_OFF_MS} ms (10 s)")
+        except (AdbNotFoundError, NoAndroidDeviceError):
+            pass
+        except Exception as e:
+            print(f"WARN: restore screen_off_timeout failed: {e}")
+        finally:
+            _screen_timeout_applied = False
+
     script = Path(__file__).resolve().parents[1] / "scripts" / "generate_showcase_report.py"
-    if not script.exists():
-        return
-    try:
-        subprocess.run([sys.executable, str(script)], check=False, capture_output=True, text=True)
-        print("INFO: showcase report refreshed")
-    except Exception as e:
-        print(f"WARN: failed to refresh showcase report: {e}")
+    if script.exists():
+        try:
+            subprocess.run([sys.executable, str(script)], check=False, capture_output=True, text=True)
+            print("INFO: showcase report refreshed")
+        except Exception as e:
+            print(f"WARN: failed to refresh showcase report: {e}")
+
+    smoke_script = Path(__file__).resolve().parents[1] / "scripts" / "generate_smoke_report.py"
+    if smoke_script.exists():
+        try:
+            subprocess.run([sys.executable, str(smoke_script)], check=False, capture_output=True, text=True)
+            print("INFO: smoke report refreshed")
+        except Exception as e:
+            print(f"WARN: failed to refresh smoke report: {e}")
 

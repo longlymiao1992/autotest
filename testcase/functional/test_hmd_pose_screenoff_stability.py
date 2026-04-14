@@ -6,9 +6,10 @@ import pytest
 from autotestlib.android.adb import (
     AdbNotFoundError,
     NoAndroidDeviceError,
+    ensure_screen_on,
     get_pose_drift_thresholds_from_preset,
     get_screen_on_state,
-    press_power_key,
+    press_sleep_key,
 )
 from autotestlib.android.pose import calc_pose_max_deviation, collect_pose_samples_from_logcat
 
@@ -36,9 +37,8 @@ def test_hmd_pose_deviation_before_after_screen_off(case_log):
     recovered_screen_on = False
     try:
         # 确保从亮屏态开始，避免状态不确定
-        if not get_screen_on_state():
-            press_power_key()
-            time.sleep(2)
+        ensure_screen_on()
+        time.sleep(2)
         if not get_screen_on_state():
             pytest.skip("failed to turn screen on before test")
 
@@ -51,13 +51,13 @@ def test_hmd_pose_deviation_before_after_screen_off(case_log):
         pre_last = pre_samples[-1]
 
         # 灭屏并等待 5 秒
-        press_power_key()
+        press_sleep_key()
         time.sleep(wait_screen_off_seconds)
         if get_screen_on_state():
-            pytest.skip("screen is still on after power key press")
+            pytest.skip("screen is still on after sleep key press")
 
         # 亮屏并等待 10 秒
-        press_power_key()
+        ensure_screen_on()
         time.sleep(wait_screen_on_seconds)
         if not get_screen_on_state():
             pytest.skip("screen is still off after wake operation")
@@ -96,7 +96,7 @@ def test_hmd_pose_deviation_before_after_screen_off(case_log):
         # 兜底：保证结束时亮屏
         try:
             if not recovered_screen_on and not get_screen_on_state():
-                press_power_key()
+                ensure_screen_on()
         except Exception:
             pass
 
