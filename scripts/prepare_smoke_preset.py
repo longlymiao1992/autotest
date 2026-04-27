@@ -38,6 +38,45 @@ def _find_latest_version_dir(dev_root: Path) -> tuple[str, Path]:
     return best_name, best_dir
 
 
+def _normalize_version_input(raw: str, *, branch_name: str) -> list[str]:
+    """
+    支持以下输入：
+    - D3_DEV_4.5.0.673 / D3_4.4.0.169（完整目录名）
+    - 4.5.0.673（纯版本号，按分支优先补前缀）
+    返回候选目录名列表（按优先级）。
+    """
+    v = (raw or "").strip()
+    if not v:
+        return []
+    # 完整目录名直接优先
+    if v.startswith("D3_"):
+        return [v]
+    # 纯版本号：按分支优先
+    if re.match(r"^\d+\.\d+\.\d+\.\d+$", v):
+        if branch_name == "DEV":
+            return [f"D3_DEV_{v}", f"D3_{v}"]
+        if branch_name == "RC":
+            return [f"D3_{v}", f"D3_DEV_{v}"]
+        return [f"D3_{v}", f"D3_DEV_{v}"]
+    return [v]
+
+
+def _find_specified_version_dir(
+    dev_root: Path,
+    *,
+    version_input: str,
+    branch_name: str,
+) -> tuple[str, Path]:
+    candidates = _normalize_version_input(version_input, branch_name=branch_name)
+    for name in candidates:
+        p = dev_root / name
+        if p.exists() and p.is_dir():
+            return name, p
+    raise RuntimeError(
+        f"未在 {dev_root} 找到指定版本：{version_input}（尝试过 {candidates}）"
+    )
+
+
 def _find_qfil_archive(version_dir: Path, version_name: str) -> Path:
     exact = version_dir / f"{version_name}_qfil.tar.gz"
     if exact.exists():
@@ -80,15 +119,23 @@ def prepare(
     dev_root: Path,
     dest_root: Path,
     preset_path: Path,
+    version: str | None,
     dry_run: bool,
 ) -> dict[str, str]:
-    version_name, version_dir = _find_latest_version_dir(dev_root)
+    branch_name = _detect_branch_name(dev_root)
+    if version and str(version).strip():
+        version_name, version_dir = _find_specified_version_dir(
+            dev_root,
+            version_input=str(version),
+            branch_name=branch_name,
+        )
+    else:
+        version_name, version_dir = _find_latest_version_dir(dev_root)
     qfil_archive = _find_qfil_archive(version_dir, version_name)
 
     dest_root.mkdir(parents=True, exist_ok=True)
     copied_archive = dest_root / qfil_archive.name
     extract_dir = dest_root / version_name
-    branch_name = _detect_branch_name(dev_root)
 
     info = {
         "source_dir": str(version_dir),
@@ -139,6 +186,11 @@ def main() -> int:
         help="device_presets.json 路径",
     )
     parser.add_argument(
+        "--version",
+        default="",
+        help="指定版本（可传 D3_DEV_4.5.0.673 / D3_4.4.0.169 / 4.5.0.673）；不传则取最新",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="仅打印将执行的操作，不实际拷贝/解压/改文件",
@@ -149,6 +201,7 @@ def main() -> int:
         dev_root=Path(args.dev_root),
         dest_root=Path(args.dest_root),
         preset_path=Path(args.preset),
+        version=(args.version or "").strip() or None,
         dry_run=bool(args.dry_run),
     )
     print("=== prepare_smoke_preset ===")

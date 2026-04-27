@@ -9,9 +9,10 @@ from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = ROOT / "results"
-SMOKE_RESULT_FILE = RESULTS_DIR / "smoke_result.xlsx"
-SMOKE_PERF_HISTORY_FILE = RESULTS_DIR / "smoke_perf_history.json"
-OUTPUT_FILE = RESULTS_DIR / "smoke_report.html"
+SMOKE_DIR = RESULTS_DIR / "smoke"
+SMOKE_RESULT_FILE = SMOKE_DIR / "smoke_result.xlsx"
+SMOKE_PERF_RECORD_FILE = SMOKE_DIR / "smoke_perf_record.json"
+OUTPUT_FILE = SMOKE_DIR / "smoke_report.html"
 
 
 def esc(text: object) -> str:
@@ -48,18 +49,16 @@ def read_smoke_rows() -> list[dict]:
     return rows
 
 
-def read_smoke_perf_history() -> list[dict]:
-    if not SMOKE_PERF_HISTORY_FILE.exists():
-        return []
+def read_smoke_perf_record() -> dict:
+    if not SMOKE_PERF_RECORD_FILE.exists():
+        return {}
     try:
         import json
 
-        data = json.loads(SMOKE_PERF_HISTORY_FILE.read_text(encoding="utf-8"))
+        data = json.loads(SMOKE_PERF_RECORD_FILE.read_text(encoding="utf-8"))
     except Exception:
-        return []
-    if not isinstance(data, list):
-        return []
-    return [x for x in data if isinstance(x, dict)]
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def svg_line(values: list[float], width: int = 420, height: int = 140, color: str = "#4f7cff") -> str:
@@ -193,24 +192,23 @@ def render_report() -> str:
             "</tr>"
         )
 
-    perf_hist = read_smoke_perf_history()
+    perf_rec = read_smoke_perf_record()
     perf_block = ""
-    if perf_hist:
-        latest = perf_hist[-1]
-        latest_cpu_gpu_img = str(latest.get("cpu_gpu_image") or "")
-        latest_fps_img = str(latest.get("fps_image") or "")
+    if perf_rec:
+        latest_cpu_gpu_img = str(perf_rec.get("cpu_gpu_image") or "")
+        latest_fps_img = str(perf_rec.get("fps_image") or "")
 
         def _img_html(p: str) -> str:
             if not p:
                 return ""
             pp = Path(p)
-            # smoke_report.html 位于 results/，图片位于 results/smoke_charts/
-            rel = pp.name if pp.parent.name != "smoke_charts" else f"smoke_charts/{pp.name}"
+            # smoke_report.html 位于 results/smoke/，图片位于 results/smoke/charts/
+            rel = pp.name if pp.parent.name != "charts" else f"charts/{pp.name}"
             return f"<img class='chart-img' src='{esc(rel)}' alt='{esc(pp.name)}' />"
         perf_block = (
             "<div class='panel'>"
             "<h3>本次 1 分钟性能图</h3>"
-            f"<p class='muted'>build={esc(latest.get('build_id'))} @ {esc(latest.get('saved_at'))}</p>"
+            f"<p class='muted'>build={esc(perf_rec.get('build_id'))} @ {esc(perf_rec.get('saved_at'))}</p>"
             "<div class='charts'>"
             f"<div><h4>CPU&GPU（60s）</h4>{_img_html(latest_cpu_gpu_img) or '暂无图片'}</div>"
             f"<div><h4>FPS（60s）</h4>{_img_html(latest_fps_img) or '暂无图片'}</div>"

@@ -13,7 +13,7 @@ RESULTS_DIR = ROOT / "results"
 TEST_RESULT_FILE = RESULTS_DIR / "test_result.xlsx"
 PERF_RESULT_FILE = RESULTS_DIR / "performance_result.xlsx"
 STRESS_RESULT_FILE = RESULTS_DIR / "stress_result.xlsx"
-SMOKE_PERF_HISTORY_FILE = RESULTS_DIR / "smoke_perf_history.json"
+SMOKE_PERF_RECORD_FILE = RESULTS_DIR / "smoke" / "smoke_perf_record.json"
 OUTPUT_FILE = RESULTS_DIR / "showcase_report.html"
 AUTO_REFRESH_SECONDS = max(5, int(os.environ.get("SHOWCASE_REPORT_REFRESH_SECONDS", "15")))
 
@@ -108,23 +108,16 @@ def read_perf_results() -> list[dict]:
     return runs
 
 
-def read_smoke_perf_history() -> list[dict]:
-    if not SMOKE_PERF_HISTORY_FILE.exists():
-        return []
+def read_smoke_perf_record() -> dict:
+    if not SMOKE_PERF_RECORD_FILE.exists():
+        return {}
     try:
         import json
 
-        data = json.loads(SMOKE_PERF_HISTORY_FILE.read_text(encoding="utf-8"))
+        data = json.loads(SMOKE_PERF_RECORD_FILE.read_text(encoding="utf-8"))
     except Exception:
-        return []
-    if not isinstance(data, list):
-        return []
-    rows: list[dict] = []
-    for x in data:
-        if not isinstance(x, dict):
-            continue
-        rows.append(x)
-    return rows
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def svg_line(values: list[float], width: int = 380, height: int = 120, color: str = "#4f7cff") -> str:
@@ -153,7 +146,7 @@ def render_report() -> str:
     test_rows = read_test_results()
     stress_runs = read_stress_results()
     perf_runs = read_perf_results()
-    smoke_perf_history = read_smoke_perf_history()
+    smoke_perf_record = read_smoke_perf_record()
 
     # Only display latest run for functional test_result
     run_ids = [r["run_id"] for r in test_rows if r.get("run_id")]
@@ -272,20 +265,18 @@ def render_report() -> str:
         )
 
     smoke_perf_block = ""
-    if smoke_perf_history:
-        fps_hist = [float(x.get("fps_avg", 0) or 0) for x in smoke_perf_history]
-        cpu_hist = [float(x.get("cpu_avg", 0) or 0) for x in smoke_perf_history]
-        gpu_hist = [float(x.get("gpu_avg", 0) or 0) for x in smoke_perf_history]
-        mem_hist = [float(x.get("free_mem_avg_mb", 0) or 0) for x in smoke_perf_history]
+    if smoke_perf_record:
+        fps_vals = [float(x) for x in smoke_perf_record.get("fps_series", [])]
+        cpu_vals = [float(x) for x in smoke_perf_record.get("cpu_series", [])]
+        gpu_vals = [float(x) for x in smoke_perf_record.get("gpu_series", [])]
         smoke_perf_block = (
             "<div class='panel'>"
-            "<h3>冒烟性能历史趋势</h3>"
-            f"<p class='muted'>历史记录条数：{len(smoke_perf_history)}（来源：smoke_perf_history.json）</p>"
+            "<h3>冒烟当前性能结果</h3>"
+            f"<p class='muted'>build={esc(smoke_perf_record.get('build_id'))} | saved_at={esc(smoke_perf_record.get('saved_at'))}</p>"
             "<div class='charts'>"
-            f"<div><h4>FPS 平均值趋势</h4>{svg_line(fps_hist, color='#60a5fa')}</div>"
-            f"<div><h4>CPU 平均值趋势</h4>{svg_line(cpu_hist, color='#fbbf24')}</div>"
-            f"<div><h4>GPU 平均值趋势</h4>{svg_line(gpu_hist, color='#f472b6')}</div>"
-            f"<div><h4>FreeMem 平均值趋势</h4>{svg_line(mem_hist, color='#34d399')}</div>"
+            f"<div><h4>FPS</h4>{svg_line(fps_vals, color='#60a5fa')}</div>"
+            f"<div><h4>CPU</h4>{svg_line(cpu_vals, color='#fbbf24')}</div>"
+            f"<div><h4>GPU</h4>{svg_line(gpu_vals, color='#f472b6')}</div>"
             "</div>"
             "</div>"
         )

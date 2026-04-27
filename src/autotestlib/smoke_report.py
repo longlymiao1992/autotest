@@ -9,6 +9,7 @@ import smtplib
 import subprocess
 import sys
 from email.mime.application import MIMEApplication
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -22,13 +23,13 @@ def _project_root() -> Path:
 
 
 def _smoke_xlsx_path() -> Path:
-    p = _project_root() / "results" / "smoke_result.xlsx"
+    p = _project_root() / "results" / "smoke" / "smoke_result.xlsx"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def _smoke_perf_history_path() -> Path:
-    p = _project_root() / "results" / "smoke_perf_history.json"
+def _smoke_perf_record_path() -> Path:
+    p = _project_root() / "results" / "smoke" / "smoke_perf_record.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -183,54 +184,20 @@ def append_smoke_rows(
     return path, report_rows
 
 
-def load_last_perf_record() -> dict[str, Any] | None:
-    path = _smoke_perf_history_path()
+def load_smoke_perf_record() -> dict[str, Any] | None:
+    path = _smoke_perf_record_path()
     if not path.exists():
         return None
     try:
-        arr = json.loads(path.read_text(encoding="utf-8"))
+        obj = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
-    if not isinstance(arr, list) or not arr:
-        return None
-    last = arr[-1]
-    return last if isinstance(last, dict) else None
+    return obj if isinstance(obj, dict) else None
 
 
-def append_perf_record(record: dict[str, Any]) -> None:
-    path = _smoke_perf_history_path()
-    arr: list[Any] = []
-    if path.exists():
-        try:
-            arr = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            arr = []
-        if not isinstance(arr, list):
-            arr = []
-    arr.append(record)
-    path.write_text(json.dumps(arr, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def format_perf_diff_summary(current: dict[str, Any], previous: dict[str, Any] | None) -> str:
-    if not previous:
-        return (
-            f"当前: build={current.get('build_id')} fps_avg={current.get('fps_avg')} "
-            f"cpu_avg={current.get('cpu_avg')} gpu_avg={current.get('gpu_avg')} "
-            f"free_mem_avg_mb={current.get('free_mem_avg_mb')}（无历史记录可比对）"
-        )
-    def _f(key: str) -> str:
-        try:
-            c = float(current.get(key, 0) or 0)
-            p = float(previous.get(key, 0) or 0)
-            d = c - p
-            return f"{c:.3f}(上版{p:.3f}, Δ{d:+.3f})"
-        except (TypeError, ValueError):
-            return f"{current.get(key)} vs {previous.get(key)}"
-
-    return (
-        f"fps_avg {_f('fps_avg')}; cpu_avg {_f('cpu_avg')}; gpu_avg {_f('gpu_avg')}; "
-        f"free_mem_avg_mb {_f('free_mem_avg_mb')} | 上版build={previous.get('build_id')} @ {previous.get('saved_at')}"
-    )
+def save_smoke_perf_record(record: dict[str, Any]) -> None:
+    path = _smoke_perf_record_path()
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _preset_email_flat() -> dict[str, str | int | bool]:
@@ -324,7 +291,7 @@ def _smtp_config() -> dict[str, str | int | bool] | None:
 
 
 def refresh_smoke_html_report() -> Path:
-    """根据当前 smoke_result.xlsx 生成 results/smoke_report.html。"""
+    """根据当前 smoke_result.xlsx 生成 results/smoke/smoke_report.html。"""
     root = _project_root()
     script = root / "scripts" / "generate_smoke_report.py"
     subprocess.run(
@@ -333,7 +300,7 @@ def refresh_smoke_html_report() -> Path:
         check=False,
         timeout=180,
     )
-    return root / "results" / "smoke_report.html"
+    return root / "results" / "smoke" / "smoke_report.html"
 
 
 _IMG_SRC_RE = re.compile(r"""src=(["'])([^"']+)\1""", re.IGNORECASE)
@@ -413,37 +380,12 @@ def build_smoke_email_brief_html(
         for t, d in bad_rows
     ) or "<li>无</li>"
 
-    def _img_data_uri(path_str: str) -> str:
-        if not path_str:
-            return ""
-        p = Path(path_str)
-        if not p.is_absolute():
-            p = (_project_root() / path_str).resolve()
-        if not p.exists() or not p.is_file():
-            return ""
-        try:
-            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-        except Exception:
-            return ""
-        return f"data:{_guess_mime_by_suffix(p)};base64,{b64}"
-
-    cpu_gpu_uri = ""
-    fps_uri = ""
-    try:
-        arr = json.loads(_smoke_perf_history_path().read_text(encoding="utf-8"))
-        if isinstance(arr, list) and arr:
-            last = arr[-1] if isinstance(arr[-1], dict) else {}
-            cpu_gpu_uri = _img_data_uri(str(last.get("cpu_gpu_image") or ""))
-            fps_uri = _img_data_uri(str(last.get("fps_image") or ""))
-    except Exception:
-        pass
-
     perf_html = (
         "<div class='card'>"
         "<p><b>性能数据图</b></p>"
         "<div class='charts'>"
-        f"<div><p class='muted'>CPU&GPU</p>{('<img class=\"chart-img\" src=\"' + esc(cpu_gpu_uri) + '\" />') if cpu_gpu_uri else '<p class=\"muted\">暂无图</p>'}</div>"
-        f"<div><p class='muted'>FPS</p>{('<img class=\"chart-img\" src=\"' + esc(fps_uri) + '\" />') if fps_uri else '<p class=\"muted\">暂无图</p>'}</div>"
+        "<div><p class='muted'>CPU&GPU</p><img class='chart-img' src='cid:smoke_cpu_gpu' /></div>"
+        "<div><p class='muted'>FPS</p><img class='chart-img' src='cid:smoke_fps' /></div>"
         "</div>"
         "</div>"
     )
@@ -494,13 +436,35 @@ def build_smoke_email_brief_html(
 </body></html>"""
 
 
+def smoke_result_email_recipients(*, overall_passed: bool) -> list[str]:
+    """
+    冒烟报告收件人策略：
+    - 失败：仅 miaowei
+    - 成功：miaowei + yaochao
+    可通过环境变量覆盖。
+    """
+    if overall_passed:
+        raw = (os.environ.get("SMOKE_EMAIL_TO_ON_PASS") or "").strip()
+        if raw:
+            return [a.strip() for a in raw.split(",") if a.strip()]
+        return ["miaowei@yvr.cn", "yaochao@yvr.cn"]
+    raw = (os.environ.get("SMOKE_EMAIL_TO_ON_FAIL") or "").strip()
+    if raw:
+        return [a.strip() for a in raw.split(",") if a.strip()]
+    return ["miaowei@yvr.cn"]
+
+
 def send_smoke_report_email(
     *,
     xlsx_path: Path,
     html_body: str,
     subject: str | None = None,
     extra_attachments: list[Path] | None = None,
+    to_addresses: list[str] | None = None,
 ) -> None:
+    if (os.environ.get("SMOKE_DISABLE_EMAIL") or "").strip() in ("1", "true", "True", "yes"):
+        print("INFO: skip smoke email (SMOKE_DISABLE_EMAIL enabled)")
+        return
     cfg = _smtp_config()
     if not cfg:
         print("INFO: skip smoke email (无收件人或 SMTP 主机)")
@@ -511,14 +475,40 @@ def send_smoke_report_email(
         )
         return
 
-    to_addrs = [a.strip() for a in str(cfg["to"]).split(",") if a.strip()]
+    if to_addresses:
+        to_addrs = [a.strip() for a in to_addresses if a.strip()]
+    else:
+        to_addrs = [a.strip() for a in str(cfg["to"]).split(",") if a.strip()]
+    if not to_addrs:
+        print("INFO: skip smoke email（收件人列表为空）")
+        return
     subj = subject or "冒烟测试报告"
 
-    msg = MIMEMultipart()
+    msg = MIMEMultipart("mixed")
     msg["Subject"] = subj
     msg["From"] = str(cfg["from"])
     msg["To"] = ", ".join(to_addrs)
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText("冒烟测试报告已生成，请查看 HTML 正文与附件。", "plain", "utf-8"))
+    alt.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(alt)
+
+    # 正文内联图（CID）：优先展示本次性能图，客户端不支持时仍可看附件。
+    try:
+        rec = load_smoke_perf_record() or {}
+        cid_map = {
+            "smoke_cpu_gpu": Path(str(rec.get("cpu_gpu_image") or "")).resolve(),
+            "smoke_fps": Path(str(rec.get("fps_image") or "")).resolve(),
+        }
+        for cid, path in cid_map.items():
+            if not str(path) or not path.exists() or not path.is_file():
+                continue
+            img_part = MIMEImage(path.read_bytes(), _subtype=path.suffix.lstrip(".").lower() or "png")
+            img_part.add_header("Content-ID", f"<{cid}>")
+            img_part.add_header("Content-Disposition", "inline", filename=path.name)
+            msg.attach(img_part)
+    except Exception:
+        pass
 
     def _attach_file(p: Path) -> None:
         if not p.exists():

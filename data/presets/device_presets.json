@@ -2,8 +2,8 @@
   "SN": [],
   "pose_drift_threshold_cm": 1.0,
   "pose_drift_threshold_deg": 1.0,
-  "programmer_path": "C:\\workspace\\version\\D3\\D3_4.4.0.169",
-  "smoke_expected_build_id": "D3_4.4.0.169",
+  "programmer_path": "C:\\workspace\\version\\D3\\D3_DEV_4.5.0.683",
+  "smoke_expected_build_id": "D3_DEV_4.5.0.683",
   "smoke_email": {
     "smtp_host": "smtp.exmail.qq.com",
     "smtp_port": 465,

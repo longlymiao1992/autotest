@@ -1,5 +1,5 @@
 """
-冒烟验收（16 步）：结果写入 results/smoke_result.xlsx，性能历史 results/smoke_perf_history.json。
+冒烟验收（16 步）：结果写入 results/smoke/smoke_result.xlsx，本次性能记录写入 results/smoke/smoke_perf_record.json。
 邮件：配置 SMOKE_SMTP_HOST、SMOKE_EMAIL_TO 等后自动发送（见 smoke_report._smtp_config）。
 
 刷机：默认不执行；设置环境变量 SMOKE_RUN_FLASH=1 时才会调用 qfil_automation.py（耗时长）。
@@ -19,21 +19,25 @@ from autotestlib.android import adb
 from autotestlib.android.adb import AdbNotFoundError, NoAndroidDeviceError
 from autotestlib import smoke_checks as sc
 from autotestlib.smoke_report import (
-    append_perf_record,
     append_smoke_rows,
     build_smoke_email_brief_html,
     build_embedded_smoke_html,
     refresh_smoke_html_report,
+    save_smoke_perf_record,
     send_smoke_report_email,
+    smoke_result_email_recipients,
 )
 
 
 def _safe_append_row(rows: list[tuple[str, str, str]], title: str, fn) -> None:
+    print(f"[SMOKE] 开始: {title}", flush=True)
     try:
         outcome, data = fn()
         rows.append((title, outcome, data))
+        print(f"[SMOKE] 结果: {title} -> {outcome} | {data}", flush=True)
     except Exception as e:
         rows.append((title, "不通过", str(e)))
+        print(f"[SMOKE] 异常: {title} -> 不通过 | {e}", flush=True)
 
 
 @pytest.mark.smoke
@@ -139,7 +143,7 @@ def test_smoke_acceptance_suite():
                     return "不通过", msg or "无性能数据"
                 ts = datetime.now().isoformat(timespec="seconds")
                 current_full = {**rec, "build_id": build_id, "saved_at": ts}
-                append_perf_record(current_full)
+                save_smoke_perf_record(current_full)
                 line = (
                     "1分钟内FPS、CPU、GPU："
                     f"FPS(min/avg/max)={rec['fps_min']:.2f}/{rec['fps_avg']:.2f}/{rec['fps_max']:.2f}，"
@@ -180,11 +184,15 @@ def test_smoke_acceptance_suite():
             )
             _full_html, embedded_html_path = build_embedded_smoke_html(html_path)
             try:
+                overall_passed = not any(r[1] == "不通过" for r in report_rows)
                 send_smoke_report_email(
                     xlsx_path=xlsx_path,
                     html_body=brief_html,
                     subject=f"冒烟测试报告 {bid}",
                     extra_attachments=[embedded_html_path],
+                    to_addresses=smoke_result_email_recipients(
+                        overall_passed=overall_passed
+                    ),
                 )
             except Exception as e:
                 print(f"WARN: smoke email: {e}")
@@ -192,4 +200,4 @@ def test_smoke_acceptance_suite():
     bad = [r for r in report_rows if r[1] == "不通过"]
     if bad:
         titles = "; ".join(t[0] for t in bad)
-        pytest.fail(f"冒烟存在不通过项: {titles}，详见 results/smoke_result.xlsx")
+        pytest.fail(f"冒烟存在不通过项: {titles}，详见 results/smoke/smoke_result.xlsx")

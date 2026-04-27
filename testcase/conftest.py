@@ -9,9 +9,10 @@ from autotestlib.android.adb import (
     AdbNotFoundError,
     NoAndroidDeviceError,
     ensure_screen_on,
+    reset_test_environment,
     set_screen_off_timeout_ms,
 )
-from autotestlib.results_logger import ResultStatus, append_case_result
+from autotestlib.results_logger import ResultStatus, append_case_result, append_unified_case_result
 
 _DEFAULT_SCREEN_OFF_MS = 30 * 60 * 1000
 _RESTORE_SCREEN_OFF_MS = 10 * 1000
@@ -49,15 +50,32 @@ def pytest_sessionstart(session):
 
 
 def pytest_runtest_setup(item):
-    """每个用例执行前：有已连接设备时确保亮屏（灭屏则唤醒一次）。"""
+    """每个用例执行前做环境重置，尽量避免前后用例互相影响。"""
     if "testcase" not in item.nodeid:
         return
     try:
-        ensure_screen_on()
+        # 冒烟是单条长流程用例，依赖 logcat 缓冲（如 FanController 刷机后日志）。
+        # 此处若清空 logcat，会导致风扇/VST 等步骤间歇性失败。
+        if item.get_closest_marker("smoke"):
+            reset_test_environment(
+                require_screen_on=True,
+                clear_logs=False,
+                reboot_on_unhealthy=False,
+            )
+        else:
+            reset_test_environment(
+                require_screen_on=True,
+                clear_logs=True,
+                reboot_on_unhealthy=True,
+            )
     except (AdbNotFoundError, NoAndroidDeviceError):
         pass
     except Exception as e:
-        print(f"WARN: ensure_screen_on failed: {e}")
+        print(f"WARN: reset_test_environment failed: {e}")
+        try:
+            ensure_screen_on()
+        except Exception:
+            pass
 
 
 @pytest.fixture
@@ -131,12 +149,30 @@ def pytest_runtest_makereport(item, call):
         _append_skip_reason(report.nodeid, message)
         print(f"SKIP_REASON: {report.nodeid} -> {message}")
 
-    # performance / stress 分类用例写入各自专用表，不写入 test_result.xlsx
-    if item.get_closest_marker("performance") or item.get_closest_marker("stress"):
-        return
-
     # 冒烟套件写入 smoke_result.xlsx，不写入 test_result.xlsx
     if item.get_closest_marker("smoke"):
+        return
+
+    suite = "functional"
+    if item.get_closest_marker("performance"):
+        suite = "performance"
+    elif item.get_closest_marker("stress"):
+        suite = "stress"
+
+    # 统一结果表（functional/performance/stress）全部落同一套结构
+    try:
+        append_unified_case_result(
+            suite=suite,
+            case_name=item.name,
+            status=status,
+            message=message,
+            run_id=_RUN_ID,
+        )
+    except PermissionError:
+        print("WARN: unified_result.xlsx is locked, skip writing this record")
+
+    # 兼容保留：functional 仍写历史 test_result.xlsx（便于旧流程过渡）
+    if suite != "functional":
         return
 
     case_name = item.name  # 测试用例名称（函数名；参数化时包含 [...]）

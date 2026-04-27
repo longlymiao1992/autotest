@@ -24,6 +24,8 @@ PRESET_PATH = Path(__file__).resolve().parent / "data" / "presets" / "device_pre
 
 # 文件名匹配：prog_firehose_ddr(.elf)、rawprogram*.xml、patch*.xml
 ADB_REBOOT_EDL_WAIT = 15
+EDL_9008_DETECT_TIMEOUT_SECONDS = 90
+EDL_9008_DETECT_INTERVAL_SECONDS = 3
 POST_DOWNLOAD_WAIT_MINUTES = 3
 VERSION_CHECK_INTERVAL_MINUTES = 1
 VERSION_CHECK_TIMEOUT_MINUTES = 60
@@ -95,6 +97,30 @@ def _is_device_connected() -> bool:
         return False
 
 
+def _is_9008_port_ready() -> bool:
+    """
+    检查 Windows 侧是否枚举到 Qualcomm 9008 端口/设备。
+    """
+    checks = [
+        r"Get-PnpDevice | Where-Object { $_.FriendlyName -match '9008|QDLoader|Qualcomm' -or $_.Name -match '9008|QDLoader|Qualcomm' }",
+        r"Get-CimInstance Win32_PnPEntity | Where-Object { $_.Name -match '9008|QDLoader|Qualcomm' }",
+    ]
+    for cmd in checks:
+        try:
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", cmd],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            out = (r.stdout or "") + "\n" + (r.stderr or "")
+            if "9008" in out or "QDLoader" in out or "Qualcomm" in out:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _get_device_version() -> str | None:
     try:
         result = subprocess.run(
@@ -108,6 +134,33 @@ def _get_device_version() -> str | None:
 
 def _get_target_version(programmer_path: str) -> str:
     return Path(programmer_path).name.strip()
+
+
+def _reboot_after_flash_success(*, timeout_seconds: int = 300) -> bool:
+    """
+    刷机成功后执行一次重启，并等待设备重新上线与开机完成。
+    """
+    try:
+        subprocess.run(["adb", "reboot"], timeout=10)
+    except Exception as e:
+        print(f"  [失败] 刷机成功后执行重启失败: {e}")
+        return False
+
+    try:
+        subprocess.run(["adb", "wait-for-device"], timeout=120)
+    except Exception as e:
+        print(f"  [失败] 重启后设备未及时连接: {e}")
+        return False
+
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        v = _get_device_version()
+        if v:
+            print("  重启完成，设备已上线")
+            return True
+        time.sleep(5)
+    print(f"  [失败] 重启后等待设备开机超时（{timeout_seconds}s）")
+    return False
 
 
 def find_matching_file(path: str, pattern: str) -> str | None:
@@ -470,6 +523,25 @@ def main():
                         time.sleep(ADB_REBOOT_EDL_WAIT)
                     except Exception as e:
                         print(f"  adb reboot edl 失败: {e}")
+                else:
+                    print("  [警告] 当前 adb 未检测到在线设备，仍尝试继续等待 9008")
+
+                print("  检查设备是否进入 9008...")
+                deadline = time.time() + EDL_9008_DETECT_TIMEOUT_SECONDS
+                while time.time() < deadline:
+                    if _is_9008_port_ready():
+                        print("  已检测到 9008 设备")
+                        break
+                    left = int(max(0, deadline - time.time()))
+                    print(f"  等待 9008 设备出现... 剩余 {left}s")
+                    time.sleep(EDL_9008_DETECT_INTERVAL_SECONDS)
+                else:
+                    print(
+                        f"  [失败] 未检测到设备进入 9008（超时 {EDL_9008_DETECT_TIMEOUT_SECONDS}s）"
+                    )
+                    print("  [失败] 终止刷机：请检查 USB 连接、驱动（QDLoader 9008）或设备按键/供电状态")
+                    sys.exit(1)
+
                 for attempt in range(60):
                     time.sleep(5)
                     ok_btn = None
@@ -544,6 +616,10 @@ def main():
                 print("\n" + "=" * 60)
                 print("刷机成功！版本已匹配")
                 print("=" * 60)
+                print("刷机成功后执行设备重启...")
+                if not _reboot_after_flash_success(timeout_seconds=300):
+                    print("[失败] 刷机成功后重启设备失败")
+                    sys.exit(1)
                 version_matched = True
                 break
             print(f"  版本未匹配（目标: {target_version}）")

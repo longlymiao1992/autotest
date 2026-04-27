@@ -90,13 +90,14 @@ def _run_adb(args: list[str], *, serial: str | None = None, adb_path: str | None
     if serial:
         cmd += ["-s", serial]
     cmd += args
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # 用二进制读取并自行宽松解码，避免 logcat 中非 GBK/UTF-8 字节导致 stdout/stderr 变为 None。
+    proc = subprocess.run(cmd, capture_output=True, text=False, check=False)
+    stdout = (proc.stdout or b"").decode("utf-8", errors="ignore")
+    stderr = (proc.stderr or b"").decode("utf-8", errors="ignore")
     if proc.returncode != 0:
-        stderr = (proc.stderr or "").strip()
-        stdout = (proc.stdout or "").strip()
         msg = stderr or stdout or f"adb exited with code {proc.returncode}"
         raise RuntimeError(f"adb command failed: {' '.join(cmd)}\n{msg}")
-    return proc.stdout
+    return stdout
 
 
 def list_devices(*, adb_path: str | None = None) -> list[AdbDevice]:
@@ -437,4 +438,54 @@ def set_screen_off_timeout_ms(
         raise ValueError("ms must be positive")
     target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
     shell(f"settings put system screen_off_timeout {int(ms)}", serial=target, adb_path=adb_path)
+
+
+def clear_logcat(
+    *,
+    serial: str | None = None,
+    device_sn: str | None = None,
+    adb_path: str | None = None,
+) -> None:
+    target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    shell("logcat -c", serial=target, adb_path=adb_path)
+
+
+def reset_test_environment(
+    *,
+    serial: str | None = None,
+    device_sn: str | None = None,
+    adb_path: str | None = None,
+    require_screen_on: bool = True,
+    clear_logs: bool = True,
+    reboot_on_unhealthy: bool = True,
+) -> str:
+    """
+    各测试前的轻量环境重置，尽量降低前序用例对后续用例的影响。
+    """
+    target = resolve_target_serial(serial=serial, device_sn=device_sn, adb_path=adb_path)
+    wait_for_boot_completed(serial=target, adb_path=adb_path, timeout_seconds=240)
+
+    def _prepare_once() -> None:
+        if clear_logs:
+            try:
+                clear_logcat(serial=target, adb_path=adb_path)
+            except Exception:
+                pass
+        if require_screen_on:
+            ensure_screen_on(serial=target, adb_path=adb_path)
+            time.sleep(1)
+        shell("getprop ro.build.display.id", serial=target, adb_path=adb_path)
+        shell("dumpsys deviceidle", serial=target, adb_path=adb_path)
+        shell("settings get system screen_off_timeout", serial=target, adb_path=adb_path)
+
+    try:
+        _prepare_once()
+    except Exception:
+        if not reboot_on_unhealthy:
+            raise
+        reboot_device(serial=target, adb_path=adb_path)
+        wait_for_boot_completed(serial=target, adb_path=adb_path, timeout_seconds=300)
+        time.sleep(5)
+        _prepare_once()
+    return target
 

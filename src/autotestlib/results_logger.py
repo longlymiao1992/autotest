@@ -9,13 +9,21 @@ from openpyxl import Workbook, load_workbook
 
 
 ResultStatus = Literal["PASSED", "FAILED", "SKIPPED"]
+UnifiedOutcome = Literal["通过", "不通过", "跳过", "记录"]
 
 
 def _results_file() -> Path:
     root = Path(__file__).resolve().parents[2]  # project root (…/autotest)
-    results_dir = root / "results"
+    results_dir = root / "results" / "functional"
     results_dir.mkdir(parents=True, exist_ok=True)
     return results_dir / "test_result.xlsx"
+
+
+def _unified_results_file() -> Path:
+    root = Path(__file__).resolve().parents[2]
+    results_dir = root / "results" / "unified"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    return results_dir / "unified_result.xlsx"
 
 
 def _open_or_create_workbook(path: Path):
@@ -90,5 +98,49 @@ def append_case_result(
     if ws.max_row >= 1 and ws.max_column < 5:
         ws.cell(row=1, column=5, value="运行ID")
     ws.append([date_str, index, status, message, run_id or ""])
+    wb.save(path)
+
+
+def _to_unified_outcome(status: ResultStatus) -> UnifiedOutcome:
+    if status == "PASSED":
+        return "通过"
+    if status == "FAILED":
+        return "不通过"
+    if status == "SKIPPED":
+        return "跳过"
+    return "记录"
+
+
+def append_unified_case_result(
+    *,
+    suite: str,
+    case_name: str,
+    status: ResultStatus,
+    message: str,
+    run_id: str,
+) -> None:
+    """
+    functional / performance / stress 的统一结果汇总：
+    - 文件：results/unified/unified_result.xlsx
+    - 每次运行一个新 sheet（按 run_id 命名），最新放最前
+    - 列：测试时间, 测试套件, 测试标题, 测试结果, 测试数据, 运行ID
+    """
+    path = _unified_results_file()
+    wb = _open_or_create_workbook(path)
+    sheet = _sheet_title_for_case(run_id or "run")
+    if sheet in wb.sheetnames:
+        ws = wb[sheet]
+    else:
+        ws = wb.create_sheet(sheet, 0)
+        ws.append(["测试时间", "测试套件", "测试标题", "测试结果", "测试数据", "运行ID"])
+    if "Sheet" in wb.sheetnames and len(wb.sheetnames) > 1:
+        try:
+            default_ws = wb["Sheet"]
+            if default_ws.max_row == 1 and default_ws.max_column == 1 and default_ws["A1"].value is None:
+                wb.remove(default_ws)
+        except Exception:
+            pass
+    ts = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ws.append([ts, suite, case_name, _to_unified_outcome(status), message, run_id])
     wb.save(path)
 

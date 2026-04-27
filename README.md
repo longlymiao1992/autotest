@@ -77,8 +77,8 @@ autotest/
 ### 冒烟测试 (smoke)
 
 - **test_smoke_acceptance_suite**：17 步冒烟验收（刷机/服务/分辨率/eyebuffer/FPS/刷新率/pose/电量/性能/重启/亮灭屏等）
-- 结果写入 `results/smoke_result.xlsx`（每次运行一个新 sheet，版本号命名）
-- 自动生成 `results/smoke_report.html`
+- 结果写入 `results/smoke/smoke_result.xlsx`（每次运行一个新 sheet，版本号命名）
+- 自动生成 `results/smoke/smoke_report.html`
 - 自动发送邮件（正文摘要 + 图表，附件含 Excel 与完整 HTML 报告）
 
 ---
@@ -221,9 +221,9 @@ python scripts/daily_smoke_watch.py
 - **results/stress_result.xlsx**：压力测试结果
 - **results/performance_result.xlsx**：性能测试结果
 - **results/showcase_report.html**：展示报告（pytest 结束后自动刷新）
-- **results/smoke_result.xlsx**：冒烟结果（按版本分 sheet）
-- **results/smoke_report.html**：冒烟 HTML 报告
-- **results/smoke_perf_history.json**：冒烟性能历史数据
+- **results/smoke/smoke_result.xlsx**：冒烟结果（按版本分 sheet）
+- **results/smoke/smoke_report.html**：冒烟 HTML 报告
+- **results/smoke/smoke_perf_record.json**：冒烟本次性能记录
 - **results/skip_reasons.log**：跳过用例及原因
 
 ---
@@ -243,4 +243,4 @@ python scripts/daily_smoke_watch.py
 2. 安装：`pip install -e .`
 3. 运行功能测试：`pytest -m functional`
 4. 运行冒烟：`pytest -m smoke`
-5. 查看报告：打开 `results/showcase_report.html` / `results/smoke_report.html`
+5. 查看报告：打开 `results/showcase/showcase_report.html` / `results/smoke/smoke_report.html`
