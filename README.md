@@ -220,11 +220,20 @@ python scripts/daily_smoke_watch.py
 - **results/test_result.xlsx**：功能用例结果
 - **results/stress_result.xlsx**：压力测试结果
 - **results/performance_result.xlsx**：性能测试结果
-- **results/showcase_report.html**：展示报告（pytest 结束后自动刷新）
+- **results/showcase_report.html**：展示报告（pytest 结束后自动刷新，中文界面）
 - **results/smoke/smoke_result.xlsx**：冒烟结果（按版本分 sheet）
-- **results/smoke/smoke_report.html**：冒烟 HTML 报告
+- **results/smoke/smoke_report.html**：冒烟 HTML 报告（中文界面）
 - **results/smoke/smoke_perf_record.json**：冒烟本次性能记录
 - **results/skip_reasons.log**：跳过用例及原因
+
+报告语言已固定为中文（`html lang="zh-CN"`）。重新生成即可生效：
+
+```bash
+python3 scripts/generate_showcase_report.py
+python3 scripts/generate_smoke_report.py
+```
+
+手机主屏快捷方式（PWA）：用 HTTP 打开报告页（不要用 `file://`），在浏览器菜单选择「添加到主屏幕 / 安装应用」。
 
 ---
 
@@ -243,4 +252,4 @@ python scripts/daily_smoke_watch.py
 2. 安装：`pip install -e .`
 3. 运行功能测试：`pytest -m functional`
 4. 运行冒烟：`pytest -m smoke`
-5. 查看报告：打开 `results/showcase/showcase_report.html` / `results/smoke/smoke_report.html`
+5. 查看报告：打开 `results/showcase_report.html` / `results/smoke/smoke_report.html`

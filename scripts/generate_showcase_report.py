@@ -3,12 +3,15 @@ from __future__ import annotations
 import datetime as dt
 import html
 import os
+import sys
 from pathlib import Path
 
 from openpyxl import load_workbook
 
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from pwa_assets import pwa_head_tags, write_pwa_assets  # noqa: E402
+
 RESULTS_DIR = ROOT / "results"
 TEST_RESULT_FILE = RESULTS_DIR / "test_result.xlsx"
 PERF_RESULT_FILE = RESULTS_DIR / "performance_result.xlsx"
@@ -120,9 +123,23 @@ def read_smoke_perf_record() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+STATUS_ZH = {
+    "PASSED": "通过",
+    "FAILED": "失败",
+    "SKIPPED": "跳过",
+    "PASS": "通过",
+    "FAIL": "失败",
+}
+
+
+def status_label(status: object) -> str:
+    raw = str(status or "").strip()
+    return STATUS_ZH.get(raw.upper(), raw or "未知")
+
+
 def svg_line(values: list[float], width: int = 380, height: int = 120, color: str = "#4f7cff") -> str:
     if not values:
-        return '<svg viewBox="0 0 380 120" class="chart"><text x="10" y="24">No data</text></svg>'
+        return '<svg viewBox="0 0 380 120" class="chart"><text x="10" y="24" fill="#9fb0d9">暂无数据</text></svg>'
     vmin, vmax = 0.0, max(values)
     if vmax == vmin:
         vmax = vmin + 1.0
@@ -137,7 +154,7 @@ def svg_line(values: list[float], width: int = 380, height: int = 120, color: st
         f'<svg viewBox="0 0 {width} {height}" class="chart">'
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="8" ry="8" fill="#0f1730" />'
         f'<polyline points="{poly}" fill="none" stroke="{color}" stroke-width="2.5" />'
-        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">min={vmin:.2f} max={vmax:.2f}</text>'
+        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">最小={vmin:.2f} 最大={vmax:.2f}</text>'
         "</svg>"
     )
 
@@ -187,7 +204,7 @@ def render_report() -> str:
             f"<td>{esc(r['sheet'])}</td>"
             f"<td>{esc(r['date'])}</td>"
             f"<td>{esc(r['index'])}</td>"
-            f"<td><span class='tag {status_cls}'>{esc(r['status'])}</span></td>"
+            f"<td><span class='tag {status_cls}'>{esc(status_label(r['status']))}</span></td>"
             f"<td class='msg'>{esc(r['message'])}</td>"
             "</tr>"
         )
@@ -200,7 +217,7 @@ def render_report() -> str:
             details_html.append(
                 "<tr>"
                 f"<td>{esc(d['attempt'])}</td>"
-                f"<td><span class='tag {cls}'>{esc(d['status'])}</span></td>"
+                f"<td><span class='tag {cls}'>{esc(status_label(d['status']))}</span></td>"
                 f"<td>{esc(d['pid'])}</td>"
                 f"<td>{esc(d['message'])}</td>"
                 "</tr>"
@@ -234,7 +251,7 @@ def render_report() -> str:
         summary_rows = []
         for metric, key, cnt in [
             ("FPS", "FPS", count_fps),
-            ("FreeMem(MB)", "FreeMem(MB)", count_mem),
+            ("可用内存(MB)", "FreeMem(MB)", count_mem),
             ("CPU(%)", "CPU(%)", count_cpu),
             ("GPU(%)", "GPU(%)", count_gpu),
         ]:
@@ -252,12 +269,12 @@ def render_report() -> str:
         perf_blocks.append(
             "<div class='panel'>"
             f"<h3>性能测试（本次运行）</h3>"
-            f"<p class='muted'>运行时间：{esc(run['run_time'])} | 采样总次数：{sample_count} | 有效数据点：FPS({count_fps}) FreeMem({count_mem}) CPU({count_cpu}) GPU({count_gpu})</p>"
+            f"<p class='muted'>运行时间：{esc(run['run_time'])} | 采样总次数：{sample_count} | 有效数据点：FPS({count_fps}) 可用内存({count_mem}) CPU({count_cpu}) GPU({count_gpu})</p>"
             "<table><thead><tr><th>指标</th><th>最小值</th><th>平均值</th><th>最大值</th><th>有效次数</th></tr></thead>"
             f"<tbody>{''.join(summary_rows)}</tbody></table>"
             "<div class='charts'>"
             f"<div><h4>FPS 趋势</h4>{svg_line(fps_values, color='#60a5fa')}</div>"
-            f"<div><h4>FreeMem 趋势</h4>{svg_line(mem_values, color='#34d399')}</div>"
+            f"<div><h4>可用内存趋势</h4>{svg_line(mem_values, color='#34d399')}</div>"
             f"<div><h4>CPU 趋势</h4>{svg_line(cpu_values, color='#fbbf24')}</div>"
             f"<div><h4>GPU 趋势</h4>{svg_line(gpu_values, color='#f472b6')}</div>"
             "</div>"
@@ -272,7 +289,7 @@ def render_report() -> str:
         smoke_perf_block = (
             "<div class='panel'>"
             "<h3>冒烟当前性能结果</h3>"
-            f"<p class='muted'>build={esc(smoke_perf_record.get('build_id'))} | saved_at={esc(smoke_perf_record.get('saved_at'))}</p>"
+            f"<p class='muted'>版本：{esc(smoke_perf_record.get('build_id'))} | 保存时间：{esc(smoke_perf_record.get('saved_at'))}</p>"
             "<div class='charts'>"
             f"<div><h4>FPS</h4>{svg_line(fps_vals, color='#60a5fa')}</div>"
             f"<div><h4>CPU</h4>{svg_line(cpu_vals, color='#fbbf24')}</div>"
@@ -282,13 +299,23 @@ def render_report() -> str:
         )
 
     generated_at = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    write_pwa_assets(
+        RESULTS_DIR,
+        name="自动化测试展示报告",
+        short_name="测试报告",
+        start_url="./showcase_report.html",
+        description="自动化测试展示报告（中文）",
+    )
+    pwa_tags = pwa_head_tags(app_title="测试报告")
     html_text = f"""<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="content-language" content="zh-CN" />
   <meta http-equiv="refresh" content="{AUTO_REFRESH_SECONDS}" />
   <title>自动化测试展示报告</title>
+{pwa_tags}
   <style>
     :root {{
       --bg: #0b1020;
@@ -336,7 +363,7 @@ def render_report() -> str:
   <div class="container">
     <div class="hero">
       <h1>自动化测试展示报告</h1>
-      <p class="muted">生成时间：{esc(generated_at)} | 本次运行ID：{esc(latest_run_id or 'N/A')} | 仅显示本次运行结果 | 页面自动刷新：{AUTO_REFRESH_SECONDS}s</p>
+      <p class="muted">生成时间：{esc(generated_at)} | 本次运行ID：{esc(latest_run_id or '无')} | 仅显示本次运行结果 | 页面自动刷新：{AUTO_REFRESH_SECONDS}s</p>
       <div class="cards">
         <div class="card"><div class="k">功能用例总记录</div><div class="v">{total}</div></div>
         <div class="card"><div class="k">通过率</div><div class="v">{pass_rate:.1f}%</div></div>

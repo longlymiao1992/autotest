@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import sys
 from pathlib import Path
 
 from openpyxl import load_workbook
 
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from pwa_assets import pwa_head_tags, write_pwa_assets  # noqa: E402
+
 RESULTS_DIR = ROOT / "results"
 SMOKE_DIR = RESULTS_DIR / "smoke"
 SMOKE_RESULT_FILE = SMOKE_DIR / "smoke_result.xlsx"
@@ -63,7 +66,10 @@ def read_smoke_perf_record() -> dict:
 
 def svg_line(values: list[float], width: int = 420, height: int = 140, color: str = "#4f7cff") -> str:
     if not values:
-        return f'<svg viewBox="0 0 {width} {height}" class="chart"><text x="10" y="24">No data</text></svg>'
+        return (
+            f'<svg viewBox="0 0 {width} {height}" class="chart">'
+            f'<text x="10" y="24" fill="#9fb0d9">暂无数据</text></svg>'
+        )
     vmin, vmax = 0.0, max(values)
     if vmax == vmin:
         vmax = vmin + 1.0
@@ -76,7 +82,7 @@ def svg_line(values: list[float], width: int = 420, height: int = 140, color: st
         f'<svg viewBox="0 0 {width} {height}" class="chart">'
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="8" ry="8" fill="#0f1730" />'
         f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" stroke-width="2.5" />'
-        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">min={vmin:.2f} max={vmax:.2f}</text>'
+        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">最小={vmin:.2f} 最大={vmax:.2f}</text>'
         "</svg>"
     )
 
@@ -93,7 +99,10 @@ def svg_two_lines(
     label2: str = "GPU",
 ) -> str:
     if not v1 and not v2:
-        return f'<svg viewBox="0 0 {width} {height}" class="chart"><text x="10" y="24">No data</text></svg>'
+        return (
+            f'<svg viewBox="0 0 {width} {height}" class="chart">'
+            f'<text x="10" y="24" fill="#9fb0d9">暂无数据</text></svg>'
+        )
     all_vals = [*v1, *v2] if (v1 and v2) else (v1 or v2)
     vmin, vmax = 0.0, max(all_vals)
     if vmax == vmin:
@@ -118,7 +127,7 @@ def svg_two_lines(
         f'<polyline points="{p1}" fill="none" stroke="{color1}" stroke-width="2.5" />'
         f'<polyline points="{p2}" fill="none" stroke="{color2}" stroke-width="2.5" />'
         f'<text x="10" y="18" fill="#cbd5e1" font-size="11">{esc(legend)}</text>'
-        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">min={vmin:.2f} max={vmax:.2f}</text>'
+        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">最小={vmin:.2f} 最大={vmax:.2f}</text>'
         "</svg>"
     )
 
@@ -131,7 +140,10 @@ def svg_multi_lines(
 ) -> str:
     valid = [(name, vals, color) for name, vals, color in series if vals]
     if not valid:
-        return f'<svg viewBox="0 0 {width} {height}" class="chart"><text x="10" y="24">No data</text></svg>'
+        return (
+            f'<svg viewBox="0 0 {width} {height}" class="chart">'
+            f'<text x="10" y="24" fill="#9fb0d9">暂无数据</text></svg>'
+        )
     all_vals: list[float] = []
     for _, vals, _ in valid:
         all_vals.extend(vals)
@@ -162,7 +174,7 @@ def svg_multi_lines(
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="8" ry="8" fill="#0f1730" />'
         f"{''.join(lines)}"
         f"{''.join(legend)}"
-        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">min={vmin:.2f} max={vmax:.2f}</text>'
+        f'<text x="10" y="{height - 8}" fill="#9fb0d9" font-size="11">最小={vmin:.2f} 最大={vmax:.2f}</text>'
         "</svg>"
     )
 
@@ -208,7 +220,7 @@ def render_report() -> str:
         perf_block = (
             "<div class='panel'>"
             "<h3>本次 1 分钟性能图</h3>"
-            f"<p class='muted'>build={esc(perf_rec.get('build_id'))} @ {esc(perf_rec.get('saved_at'))}</p>"
+            f"<p class='muted'>版本：{esc(perf_rec.get('build_id'))} @ {esc(perf_rec.get('saved_at'))}</p>"
             "<div class='charts'>"
             f"<div><h4>CPU&GPU（60s）</h4>{_img_html(latest_cpu_gpu_img) or '暂无图片'}</div>"
             f"<div><h4>FPS（60s）</h4>{_img_html(latest_fps_img) or '暂无图片'}</div>"
@@ -217,12 +229,22 @@ def render_report() -> str:
         )
 
     generated_at = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    write_pwa_assets(
+        SMOKE_DIR,
+        name="冒烟测试报告",
+        short_name="冒烟报告",
+        start_url="./smoke_report.html",
+        description="冒烟测试报告（中文）",
+    )
+    pwa_tags = pwa_head_tags(app_title="冒烟报告")
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="content-language" content="zh-CN" />
   <title>冒烟测试报告</title>
+{pwa_tags}
   <style>
     body {{ margin: 0; background: linear-gradient(180deg,#0b1020,#0f1630); color: #e8eefc; font-family: "Segoe UI","PingFang SC",sans-serif; }}
     .container {{ max-width: 1280px; margin: 0 auto; padding: 24px; }}
@@ -248,7 +270,7 @@ def render_report() -> str:
   <div class="container">
     <div class="panel">
       <h1>冒烟测试报告</h1>
-      <p class="muted">生成时间：{esc(generated_at)} | 运行ID：{esc(latest_run_id or "N/A")} | 仅展示冒烟用例结果</p>
+      <p class="muted">生成时间：{esc(generated_at)} | 运行ID：{esc(latest_run_id or "无")} | 仅展示冒烟用例结果</p>
       <div class="cards">
         <div class="card"><div class="k">总项数</div><div class="v">{total}</div></div>
         <div class="card"><div class="k">通过</div><div class="v">{passed}</div></div>
